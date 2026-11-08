@@ -1,0 +1,9 @@
+# Changelog
+
+## 0.1.0 (unreleased)
+
+- Hitsteps Reports API credential (report key, account UTC offset, base URL) with a key check.
+- Hitsteps node: Report → Get Data for complete account-local days (last day, last 7, last 30, custom up
+  to 31 days), one item per row or the whole report, exact metric strings, Retry-After handling.
+- Hitsteps Trigger: New Completed Day polling trigger, deduped by day and report revision, at most one
+  API check per 15 minutes while a day is processing, Retry-After back-off, 7-day catch-up cap.

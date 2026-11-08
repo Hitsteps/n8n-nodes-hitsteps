@@ -1,0 +1,56 @@
+{
+	"name": "n8n-nodes-hitsteps",
+	"version": "0.1.0",
+	"description": "n8n nodes for the Hitsteps Reports API: read saved Pages and Referrers reports and trigger once per completed day.",
+	"license": "MIT",
+	"homepage": "https://www.hitsteps.com/api/reports-guide.html",
+	"keywords": [
+		"n8n-community-node-package",
+		"n8n",
+		"hitsteps",
+		"web analytics",
+		"reports"
+	],
+	"author": {
+		"name": "Hitsteps",
+		"email": "sales@hitsteps.com"
+	},
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/hitsteps/n8n-nodes-hitsteps.git"
+	},
+	"scripts": {
+		"build": "n8n-node build",
+		"build:watch": "tsc --watch",
+		"dev": "n8n-node dev",
+		"lint": "n8n-node lint",
+		"lint:fix": "n8n-node lint --fix",
+		"test": "npm run build && node --test test/",
+		"release": "n8n-node release",
+		"prepublishOnly": "n8n-node prerelease"
+	},
+	"files": [
+		"dist"
+	],
+	"n8n": {
+		"n8nNodesApiVersion": 1,
+		"strict": true,
+		"credentials": [
+			"dist/credentials/HitstepsReportApi.credentials.js"
+		],
+		"nodes": [
+			"dist/nodes/Hitsteps/Hitsteps.node.js",
+			"dist/nodes/HitstepsTrigger/HitstepsTrigger.node.js"
+		]
+	},
+	"devDependencies": {
+		"@n8n/node-cli": "0.55.5",
+		"eslint": "9.32.0",
+		"prettier": "3.6.2",
+		"release-it": "^21.1.0",
+		"typescript": "5.9.2"
+	},
+	"peerDependencies": {
+		"n8n-workflow": "*"
+	}
+}
