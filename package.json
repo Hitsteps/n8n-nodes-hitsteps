@@ -17,7 +17,10 @@
 	},
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/hitsteps/n8n-nodes-hitsteps.git"
+		"url": "git+https://github.com/Hitsteps/n8n-nodes-hitsteps.git"
+	},
+	"publishConfig": {
+		"access": "public"
 	},
 	"scripts": {
 		"build": "n8n-node build",
