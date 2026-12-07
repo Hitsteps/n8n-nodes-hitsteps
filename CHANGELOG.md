@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Icon: the Hitsteps logo now sits on a dark tile, so it reads well on light and dark backgrounds.
+
 ## 0.1.0 (unreleased)
 
 - Hitsteps Reports API credential (report key, account UTC offset, base URL) with a key check.

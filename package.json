@@ -1,6 +1,6 @@
 {
 	"name": "n8n-nodes-hitsteps",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"description": "n8n nodes for the Hitsteps Reports API: read saved Pages and Referrers reports and trigger once per completed day.",
 	"license": "MIT",
 	"homepage": "https://www.hitsteps.com/api/reports-guide.html",
