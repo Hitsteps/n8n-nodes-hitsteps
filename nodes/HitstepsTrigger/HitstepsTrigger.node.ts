@@ -25,6 +25,8 @@ import {
 	toApiError,
 } from '../Hitsteps/GenericFunctions';
 
+import { testReportCredential } from '../Hitsteps/testReportCredential';
+
 /** Minimum time between API checks while a day is still processing (plus random jitter). */
 const RECHECK_SECONDS = 15 * 60;
 const JITTER_SECONDS = 5 * 60;
@@ -41,6 +43,8 @@ interface TriggerState {
 }
 
 export class HitstepsTrigger implements INodeType {
+	methods = { credentialTest: { testReportCredential } };
+
 	description: INodeTypeDescription = {
 		displayName: 'Hitsteps Trigger',
 		name: 'hitstepsTrigger',
@@ -57,8 +61,9 @@ export class HitstepsTrigger implements INodeType {
 		outputs: [NodeConnectionTypes.Main],
 		credentials: [
 			{
-				name: CREDENTIAL_NAME,
+				name: 'hitstepsReportApi',
 				required: true,
+				testedBy: 'testReportCredential',
 			},
 		],
 		properties: [

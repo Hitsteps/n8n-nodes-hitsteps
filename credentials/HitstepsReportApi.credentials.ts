@@ -1,10 +1,10 @@
 import type {
-	IAuthenticateGeneric,
 	Icon,
-	ICredentialTestRequest,
 	ICredentialType,
 	INodeProperties,
 } from 'n8n-workflow';
+
+import { authenticateReportRequest, REPORTS_ORIGIN } from '../nodes/Hitsteps/ReportsEndpoint';
 
 export class HitstepsReportApi implements ICredentialType {
 	name = 'hitstepsReportApi';
@@ -47,59 +47,10 @@ export class HitstepsReportApi implements ICredentialType {
 			displayName: 'Base URL',
 			name: 'baseUrl',
 			type: 'string',
-			default: 'https://www.hitsteps.com',
-			description: 'Change only if Hitsteps support or your white-label dashboard gives you a different address',
+			default: REPORTS_ORIGIN,
+			description: 'Leave this blank or use https://www.hitsteps.com. Replace any address saved by an earlier version.',
 		},
 	];
 
-	authenticate: IAuthenticateGeneric = {
-		type: 'generic',
-		properties: {
-			headers: {
-				Authorization: '=Bearer {{$credentials.apiKey}}',
-			},
-		},
-	};
-
-	// Checks the key only (the API checks the key before the dates): a fixed one-day window from 1970 is
-	// never available, so a valid key answers an error such as report_unavailable, while a wrong, expired or
-	// revoked key answers 401 unauthorized. HTTP errors are read from the body instead of failing the test.
-	test: ICredentialTestRequest = {
-		request: {
-			baseURL: '={{ ($credentials.baseUrl || "https://www.hitsteps.com").replace(/\\/+$/, "") }}',
-			url: '/api/reports-v2.php',
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: { from: 86400, until: 172800 },
-			json: true,
-			ignoreHttpStatusErrors: true,
-		},
-		rules: [
-			{
-				type: 'responseSuccessBody',
-				properties: {
-					key: 'error',
-					value: 'unauthorized',
-					message:
-						'Hitsteps did not accept this key. It may be mistyped, expired or revoked, or the saved report was edited. Create a new key in the saved report.',
-				},
-			},
-			{
-				type: 'responseSuccessBody',
-				properties: {
-					key: 'error',
-					value: 'not_found',
-					message: 'The Hitsteps Reports API was not found at this Base URL.',
-				},
-			},
-			{
-				type: 'responseSuccessBody',
-				properties: {
-					key: 'ok',
-					value: undefined,
-					message: 'This address did not answer like the Hitsteps Reports API. Check the Base URL.',
-				},
-			},
-		],
-	};
+	authenticate = authenticateReportRequest;
 }

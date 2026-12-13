@@ -1,17 +1,15 @@
 import type {
 	IDataObject,
 	IExecuteFunctions,
-	IHttpRequestOptions,
 	INode,
 	INodeProperties,
 	IPollFunctions,
-	JsonObject,
 } from 'n8n-workflow';
 import { NodeApiError, NodeOperationError } from 'n8n-workflow';
 
+import { readReportResponse, reportRequestOptions, TRANSPORT_ERROR } from './ReportsEndpoint';
+
 export const CREDENTIAL_NAME = 'hitstepsReportApi';
-export const DEFAULT_BASE_URL = 'https://www.hitsteps.com';
-export const API_PATH = '/api/reports-v2.php';
 export const DAY = 86400;
 /** Server default: one request may cover at most 31 complete account-local days. */
 export const MAX_RANGE_DAYS = 31;
@@ -75,7 +73,7 @@ export function parseUtcOffset(raw: unknown): number {
 	}
 	if (seconds === null || seconds < -12 * 3600 || seconds > 14 * 3600 || seconds % 900 !== 0) {
 		throw new Error(
-			`Invalid account UTC offset "${String(raw)}". Use the offset shown in your Hitsteps account settings, for example +02:00, -05:00 or +05:30.`,
+			'Invalid account UTC offset. Use the offset shown in your Hitsteps account settings, for example +02:00, -05:00 or +05:30.',
 		);
 	}
 	return seconds;
@@ -171,11 +169,6 @@ export function resolveRange(
 	};
 }
 
-export function normalizeBaseUrl(raw: unknown): string {
-	const text = String(raw ?? '').trim() || DEFAULT_BASE_URL;
-	return text.replace(/\/+$/, '');
-}
-
 function headerValue(headers: unknown, name: string): string | undefined {
 	if (!headers || typeof headers !== 'object') return undefined;
 	for (const [key, value] of Object.entries(headers as Record<string, unknown>)) {
@@ -200,74 +193,70 @@ export async function reportRequest(
 	until: number,
 ): Promise<ApiResponse> {
 	const credentials = await context.getCredentials(CREDENTIAL_NAME);
-	const options: IHttpRequestOptions = {
-		method: 'POST',
-		url: `${normalizeBaseUrl(credentials.baseUrl)}${API_PATH}`,
-		headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-		body: { from, until },
-		json: true,
-		returnFullResponse: true,
-		ignoreHttpStatusErrors: true,
-		timeout: 30000,
-	};
-	const response = (await context.helpers.httpRequestWithAuthentication.call(
-		context,
-		CREDENTIAL_NAME,
-		options,
-	)) as { statusCode?: number; headers?: unknown; body?: unknown };
-	let body: unknown = response.body;
-	if (typeof body === 'string') {
-		try {
-			body = JSON.parse(body);
-		} catch {
-			body = { ok: false, error: 'invalid_response' };
-		}
+	let options;
+	try {
+		options = reportRequestOptions(credentials.baseUrl, from, until);
+	} catch (error) {
+		throw new NodeOperationError(context.getNode(), (error as Error).message);
 	}
-	return {
-		statusCode: Number(response.statusCode ?? 0),
-		body: body && typeof body === 'object' ? (body as IDataObject) : { ok: false, error: 'invalid_response' },
-		retryAfter: parseRetryAfter(headerValue(response.headers, 'retry-after')),
-	};
+
+	let rawResponse: unknown;
+	try {
+		rawResponse = await context.helpers.httpRequestWithAuthentication.call(context, CREDENTIAL_NAME, options);
+	} catch {
+		throw new NodeOperationError(context.getNode(), TRANSPORT_ERROR);
+	}
+	const { statusCode, body, headers } = readReportResponse(rawResponse);
+	return { statusCode, body, retryAfter: parseRetryAfter(headerValue(headers, 'retry-after')) };
 }
 
-const ERROR_GUIDANCE: Record<string, { message: string; description: string }> = {
+const ERROR_GUIDANCE: Record<string, { status: number; message: string; description: string }> = {
 	invalid_request: {
+		status: 400,
 		message: 'Hitsteps rejected the request dates',
 		description: 'The node sends integer Unix-second boundaries; check the date range and account UTC offset.',
 	},
 	unauthorized: {
+		status: 401,
 		message: 'The Hitsteps report API key is not valid any more',
 		description:
 			'The key may have expired or been revoked, or the saved report was edited (editing a report invalidates its keys). Open the saved report in Hitsteps, create a new API key under "Reports API" and update the credential.',
 	},
 	not_available: {
+		status: 403,
 		message: 'This report is not available through the Reports API',
 		description:
 			'Open the saved report in Hitsteps and check that its Reports API section is shown. On most accounts only saved Pages and Referrers reports can have API keys. A very large report or range can also be refused: shorten the range.',
 	},
 	not_found: {
+		status: 404,
 		message: 'The Hitsteps Reports API was not found at this address',
-		description: 'Check the Base URL in the credential (normally https://www.hitsteps.com) or contact Hitsteps support.',
+		description: 'Try again later or contact Hitsteps support if this continues.',
 	},
 	report_unavailable: {
+		status: 422,
 		message: 'Hitsteps has no complete data for these days yet',
 		description:
 			'Recent days can still be processing; try again later. If this keeps happening, check that the credential\'s account UTC offset matches the time zone in your Hitsteps account settings, and that the range is within your plan\'s data history (at most 31 days per request). Unavailable data is not an empty report.',
 	},
 	custom_comparison_not_supported: {
+		status: 422,
 		message: 'Reports with a custom comparison period cannot be read through the API',
 		description: 'Save the report with no comparison, previous period or previous year, then create a new API key.',
 	},
 	report_calendar_changed: {
+		status: 422,
 		message: 'The Hitsteps account time zone changed during the request',
 		description: 'Update the account UTC offset in the credential to the new value and try again.',
 	},
 	rate_limited: {
+		status: 429,
 		message: 'Hitsteps Reports API rate limit reached',
 		description:
 			'Each key allows 6 requests per minute and 60 per hour, and each website 240 per hour across all keys. Results are cached for up to an hour, so poll less often.',
 	},
 	temporarily_unavailable: {
+		status: 503,
 		message: 'Hitsteps Reports API is temporarily busy',
 		description: 'Try again after a few minutes.',
 	},
@@ -275,17 +264,22 @@ const ERROR_GUIDANCE: Record<string, { message: string; description: string }> =
 
 export function apiErrorCode(response: ApiResponse): string {
 	const code = response.body.error;
-	return typeof code === 'string' && code !== '' ? code : `http_${response.statusCode}`;
+	return typeof code === 'string' && response.body.ok === false &&
+		Object.prototype.hasOwnProperty.call(ERROR_GUIDANCE, code) && ERROR_GUIDANCE[code].status === response.statusCode
+		? code
+		: `http_${response.statusCode}`;
 }
 
 export function toApiError(node: INode, response: ApiResponse, itemIndex?: number): NodeApiError {
 	const code = apiErrorCode(response);
-	const guidance = ERROR_GUIDANCE[code] ?? {
-		message: `Hitsteps Reports API returned HTTP ${response.statusCode}`,
-		description: 'See the Hitsteps Reports API guide for this error.',
-	};
+	const guidance = response.statusCode >= 300 && response.statusCode < 400
+		? { message: 'Hitsteps Reports API returned a redirect', description: 'Try again later or contact Hitsteps support.' }
+		: ERROR_GUIDANCE[code] ?? {
+			message: `Hitsteps Reports API returned HTTP ${response.statusCode}`,
+			description: 'See the Hitsteps Reports API guide for this error.',
+		};
 	const retry = response.retryAfter !== null ? ` Retry after ${response.retryAfter} seconds.` : '';
-	return new NodeApiError(node, { ...response.body, error: code } as JsonObject, {
+	return new NodeApiError(node, {}, {
 		message: guidance.message,
 		description: `${guidance.description}${retry} (error: ${code})`,
 		httpCode: String(response.statusCode),
@@ -294,12 +288,14 @@ export function toApiError(node: INode, response: ApiResponse, itemIndex?: numbe
 }
 
 export function isSuccess(response: ApiResponse): boolean {
-	return response.statusCode === 200 && response.body.ok === true && typeof response.body.result === 'object';
+	const { result } = response.body;
+	return response.statusCode === 200 && response.body.ok === true &&
+		result !== null && typeof result === 'object' && !Array.isArray(result);
 }
 
 export function invalidResponseError(node: INode, itemIndex?: number): NodeOperationError {
 	return new NodeOperationError(node, 'Hitsteps returned an unexpected response', {
-		description: 'Expected {"ok": true, "result": {...}}. Check the Base URL in the credential.',
+		description: 'Try again later or contact Hitsteps support if this continues.',
 		itemIndex,
 	});
 }

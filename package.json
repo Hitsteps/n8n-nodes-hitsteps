@@ -1,6 +1,6 @@
 {
 	"name": "n8n-nodes-hitsteps",
-	"version": "0.1.1",
+	"version": "0.1.2",
 	"description": "n8n nodes for the Hitsteps Reports API: read saved Pages and Referrers reports and trigger once per completed day.",
 	"license": "MIT",
 	"homepage": "https://www.hitsteps.com/api/reports-guide.html",
@@ -28,7 +28,7 @@
 		"dev": "n8n-node dev",
 		"lint": "n8n-node lint",
 		"lint:fix": "n8n-node lint --fix",
-		"test": "npm run build && node --test test/",
+		"test": "npm run build && node --test test/*.test.js",
 		"release": "n8n-node release",
 		"prepublishOnly": "n8n-node prerelease"
 	},

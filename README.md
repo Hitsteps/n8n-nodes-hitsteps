@@ -32,10 +32,21 @@ One credential = one saved report. To create it:
    - **Report API Key**: the key (`hsr2.…`).
    - **Account UTC Offset**: the fixed offset of your Hitsteps account time zone (Account settings), for
      example `+02:00`, `-05:00` or `+05:30`.
-   - **Base URL**: leave `https://www.hitsteps.com` unless Hitsteps support or your white-label dashboard
-     gives you another address.
+   - **Base URL**: leave blank or use `https://www.hitsteps.com`. This credential sends authenticated
+     requests only to `https://www.hitsteps.com/api/reports-v2.php` and blocks redirects.
 
-The credential test checks the key. It does not check the offset (see below).
+The credential test checks the key. Verify your offset separately against Hitsteps Account settings.
+
+### Upgrade from 0.1.0 or 0.1.1
+
+If your credential already uses the default or a blank Base URL, keep using it. If it has a custom
+Base URL, edit the existing credential, clear the field or enter `https://www.hitsteps.com`, then
+save and test it. Editing the existing credential keeps workflow references in place. If the key
+requires replacement, contact Hitsteps support for the supported migration and update the same credential.
+
+If a workflow must pause during migration, disable it until its credential tests successfully.
+For a release rollback, keep the destination restriction and blocked redirects in the replacement
+build. Versions 0.1.0 and 0.1.1 still accept custom destinations.
 
 **Rotation.** Keys expire, and **editing the saved report invalidates its keys**. When that happens the
 node fails with "The Hitsteps report API key is not valid any more": create a new key in the saved report
@@ -135,7 +146,7 @@ On most accounts the Reports API is available for saved **Pages** and **Referrer
 |---|---|---|
 | 401 `unauthorized` | The Hitsteps report API key is not valid any more | Create a new key in the saved report (expired, revoked, or report edited). |
 | 403 `not_available` | This report is not available through the Reports API | Check the report's Reports API section in Hitsteps; shorten a very large range. |
-| 404 `not_found` | The Hitsteps Reports API was not found at this address | Check the credential's Base URL. |
+| 404 `not_found` | The Hitsteps Reports API was not found at this address | Try again later or contact Hitsteps support. |
 | 422 `report_unavailable` | Hitsteps has no complete data for these days yet | Wait if the days are recent; otherwise check the offset and your plan's history. |
 | 422 `custom_comparison_not_supported` | Reports with a custom comparison period cannot be read | Save the report with no / previous period / previous year comparison, then create a new key. |
 | 422 `report_calendar_changed` | The account time zone changed during the request | Update the offset and retry. |

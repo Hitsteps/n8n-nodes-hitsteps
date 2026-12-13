@@ -59,6 +59,13 @@ function makeContext({ params = {}, credentials = {}, responses = [], items = 1,
 	const calls = [];
 	const queue = [...responses];
 	const creds = { apiKey: 'hsr2.test.secret', utcOffset: '+02:00', baseUrl: 'https://www.hitsteps.com', ...credentials };
+	function send(options, credentialName) {
+		calls.push({ credentialName, options });
+		if (!queue.length) throw new Error('unexpected extra request');
+		const reply = queue.shift();
+		if (reply instanceof Error) throw reply;
+		return reply;
+	}
 	const ctx = {
 		calls,
 		staticData,
@@ -74,11 +81,11 @@ function makeContext({ params = {}, credentials = {}, responses = [], items = 1,
 		getMode: () => mode,
 		logger: { warn: () => {} },
 		getWorkflowStaticData: () => staticData,
+		credentials: creds,
+		credentialRequest: (options) => send(options),
 		helpers: {
 			httpRequestWithAuthentication: async function (credentialName, options) {
-				calls.push({ credentialName, options });
-				if (!queue.length) throw new Error('unexpected extra request');
-				return queue.shift();
+				return send(await new HitstepsReportApi().authenticate(creds, options), credentialName);
 			},
 			returnJsonArray: (data) => (Array.isArray(data) ? data : [data]).map((json) => ({ json })),
 		},
@@ -130,7 +137,8 @@ test('Get Data sends one POST with integer boundaries and returns simplified row
 		assert.deepEqual(options.body, { from: TODAY_PLUS2 - DAY, until: TODAY_PLUS2 });
 		assert.ok(Number.isInteger(options.body.from) && Number.isInteger(options.body.until));
 		assert.equal(options.ignoreHttpStatusErrors, true);
-		assert.equal(JSON.stringify(options).includes('hsr2.test.secret'), false, 'key only goes through the credential');
+		assert.equal(options.headers.Authorization, 'Bearer hsr2.test.secret');
+		assert.equal(JSON.stringify(out).includes('hsr2.test.secret'), false);
 		assert.equal(out.length, 2);
 		assert.deepEqual(out[0].json, {
 			report_id: 42, report_revision: 3, dataset: 'pages', period_start: '2026-11-05', period_end: '2026-11-05', timezone_offset: 7200,
@@ -337,16 +345,110 @@ test('Trigger manual test fetch does not change saved state and explains errors'
 		await assert.rejects(new HitstepsTrigger().poll.call(busy), /no complete data/);
 	}));
 
-test('Credential test checks the key without depending on the offset', () => {
-	const cred = new HitstepsReportApi();
-	assert.equal(cred.authenticate.properties.headers.Authorization, '=Bearer {{$credentials.apiKey}}');
-	const evalExpr = (expr, $credentials) => new Function('$credentials', `return (${expr.replace(/^=\{\{/, '').replace(/\}\}$/, '')});`)($credentials);
-	assert.equal(evalExpr(cred.test.request.baseURL, { baseUrl: 'https://x.example/' }), 'https://x.example');
-	assert.equal(evalExpr(cred.test.request.baseURL, { baseUrl: '' }), 'https://www.hitsteps.com');
-	assert.deepEqual(cred.test.request.body, { from: 86400, until: 172800 });
-	assert.equal(cred.test.request.ignoreHttpStatusErrors, true);
-	const failing = cred.test.rules.map((r) => `${r.properties.key}=${String(r.properties.value)}`);
-	assert.deepEqual(failing, ['error=unauthorized', 'error=not_found', 'ok=undefined']);
+function checkCredential(ctx) {
+	const node = new Hitsteps();
+	const method = node.description.credentials[0].testedBy;
+	return node.methods.credentialTest[method].call(
+		{ helpers: { request: ctx.credentialRequest } },
+		{ data: ctx.credentials },
+	);
+}
+
+const probeAnswer = response(422, { ok: false, error: 'report_unavailable' });
+const runAction = (ctx) => new Hitsteps().execute.call(ctx);
+const runTrigger = (ctx) => new HitstepsTrigger().poll.call(ctx);
+const nodeParams = { range: 'lastDay', output: 'report', options: {} };
+
+test('all paths accept missing, blank and canonical legacy Base URLs', async () => {
+	for (const baseUrl of [undefined, null, '', '  ', 'https://www.hitsteps.com', ' https://www.hitsteps.com/// ']) {
+		for (const [run, reply] of [[checkCredential, probeAnswer], [runAction, response(200, okBody([]))], [runTrigger, response(200, okBody([]))]]) {
+			const ctx = makeContext({ credentials: { baseUrl }, params: nodeParams, mode: 'manual', responses: [reply] });
+			const result = await run(ctx);
+			if (run === checkCredential) assert.equal(result.status, 'OK');
+			assert.equal(ctx.calls.length, 1);
+			const { options } = ctx.calls[0];
+			assert.equal(options.url ?? options.uri, 'https://www.hitsteps.com/api/reports-v2.php');
+			assert.equal(options.method, 'POST');
+			assert.equal(options.headers.Authorization, 'Bearer hsr2.test.secret');
+			assert.equal(options.maxRedirects, 0);
+			if (run === checkCredential) assert.deepEqual(options.body, { from: 86400, until: 172800 });
+		}
+	}
+});
+
+test('legacy overrides fail before authentication or transport on all three paths', async () => {
+	for (const baseUrl of [
+		'https://other.invalid', 'http://www.hitsteps.com', 'https://hitsteps.com',
+		'https://www.hitsteps.com:443', 'https://www.hitsteps.com/another-path', 'https://www.hitsteps.com?x=1',
+		'https://www.hitsteps.com#x', 'https://www.hitsteps.com@other.invalid', '//', false,
+	]) {
+		const ctx = makeContext({ credentials: { baseUrl }, params: nodeParams, mode: 'manual' });
+		const testResult = await checkCredential(ctx);
+		assert.equal(testResult.status, 'Error');
+		assert.match(testResult.message, /Set Base URL/);
+		await assert.rejects(runAction(ctx), /Set Base URL/);
+		await assert.rejects(runTrigger(ctx), /Set Base URL/);
+		assert.equal(ctx.calls.length, 0);
+	}
+	const auth = new HitstepsReportApi().authenticate;
+	await assert.rejects(auth({ apiKey: 'hsr2.test.secret' }, { method: 'POST', url: 'https://other.invalid' }), /Use POST/);
+	const options = await auth({ apiKey: 'hsr2.test.secret' }, {
+		method: 'POST', url: 'https://www.hitsteps.com/api/reports-v2.php', uri: 'https://other.invalid',
+		headers: { Host: 'other.invalid' }, maxRedirects: 9, skipSslCertificateValidation: true,
+	});
+	assert.equal(options.uri, undefined);
+	assert.equal(options.headers.Host, undefined);
+	assert.equal(options.maxRedirects, 0);
+	assert.equal(options.skipSslCertificateValidation, false);
+});
+
+test('credential probe accepts only the documented historical result', async () => {
+	const replies = [
+		[probeAnswer, 'OK'],
+		[response(422, '{ "ok": false, "error": "report_unavailable" }'), 'OK'],
+		[response(200, probeAnswer.body), 'Error'],
+		[response(422, { ok: true, error: 'report_unavailable' }), 'Error'],
+		[response(422, { error: 'report_unavailable' }), 'Error'],
+		[response(422, { ok: false, error: 'report_calendar_changed' }), 'Error'],
+		[response(401, { ok: false, error: 'unauthorized' }), 'Error', /Create a new API key/],
+		[response(503, probeAnswer.body), 'Error', /few minutes/],
+		[response(200, '<html>Sign in</html>'), 'Error'],
+	];
+	for (const [reply, status, guidance] of replies) {
+		const ctx = makeContext({ credentials: { utcOffset: 'intentionally unused' }, responses: [reply] });
+		const result = await checkCredential(ctx);
+		assert.equal(result.status, status);
+		if (guidance) assert.match(result.message, guidance);
+	}
+});
+
+test('all paths refuse redirects and sanitize upstream and transport errors', async () => {
+	const sensitive = 'hsr2.test.secret arbitrary upstream body';
+	const headers = { location: 'https://redirect.invalid', authorization: sensitive };
+	const transportError = Object.assign(new Error(sensitive), { config: { headers }, response: { data: sensitive } });
+	function assertSafe(error) {
+		assert.doesNotMatch(JSON.stringify(error) + String(error) + error.stack, /hsr2\.test\.secret|arbitrary upstream body|redirect\.invalid/);
+		return true;
+	}
+	for (const reply of [
+		response(307, { ok: false, error: sensitive, message: sensitive, headers }, headers),
+		response(400, { ok: false, error: '__proto__', message: sensitive, headers }, headers),
+		transportError,
+	]) {
+		for (const run of [checkCredential, runAction, runTrigger]) {
+			const ctx = makeContext({ params: nodeParams, mode: 'manual', responses: [reply] });
+			if (run === checkCredential) {
+				const result = await run(ctx);
+				assert.equal(result.status, 'Error');
+				assertSafe(result);
+				assert.equal(ctx.calls[0].options.followRedirect, false);
+			} else {
+				await assert.rejects(run(ctx), assertSafe);
+				assert.equal(ctx.calls[0].options.disableFollowRedirect, true);
+			}
+			assert.equal(ctx.calls.length, 1);
+		}
+	}
 });
 
 test('Node descriptions follow n8n conventions', () => {
@@ -356,8 +458,8 @@ test('Node descriptions follow n8n conventions', () => {
 	assert.equal(trigger.name, 'hitstepsTrigger');
 	assert.equal(trigger.polling, true);
 	assert.deepEqual(trigger.inputs, []);
-	assert.deepEqual(action.credentials, [{ name: 'hitstepsReportApi', required: true }]);
-	assert.deepEqual(trigger.credentials, [{ name: 'hitstepsReportApi', required: true }]);
+	assert.deepEqual(action.credentials, [{ name: 'hitstepsReportApi', required: true, testedBy: 'testReportCredential' }]);
+	assert.deepEqual(trigger.credentials, [{ name: 'hitstepsReportApi', required: true, testedBy: 'testReportCredential' }]);
 	const pkg = require('../package.json');
 	assert.equal(pkg.dependencies, undefined, 'no run-time dependencies');
 	assert.ok(pkg.keywords.includes('n8n-community-node-package'));
