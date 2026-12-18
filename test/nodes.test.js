@@ -345,13 +345,38 @@ test('Trigger manual test fetch does not change saved state and explains errors'
 		await assert.rejects(new HitstepsTrigger().poll.call(busy), /no complete data/);
 	}));
 
-function checkCredential(ctx) {
-	const node = new Hitsteps();
-	const method = node.description.credentials[0].testedBy;
-	return node.methods.credentialTest[method].call(
-		{ helpers: { request: ctx.credentialRequest } },
-		{ data: ctx.credentials },
-	);
+// Mirrors n8n's declarative credential test (packages/cli credentials-tester.service.ts, n8n 2.50):
+// RoutingNode sends test.request through httpRequestWithAuthentication (our authenticate hook decides the
+// final options), the JSON body becomes the item, and the first responseSuccessBody rule whose key equals
+// its value fails the test. A transport error fails it with n8n's own message.
+async function checkCredential(ctx) {
+	const type = new HitstepsReportApi();
+	let options;
+	try {
+		options = await type.authenticate(ctx.credentials, { ...type.test.request, returnFullResponse: true, timeout: 300000 });
+	} catch (error) {
+		return { status: 'Error', message: error.message };
+	}
+	assert.equal(options.ignoreHttpStatusErrors, true, 'status answers must reach the body rules');
+	let reply;
+	try {
+		reply = ctx.credentialRequest(options);
+	} catch {
+		return { status: 'Error', message: 'ECONNRESET' };
+	}
+	let body = reply.body;
+	if (typeof body === 'string') {
+		try {
+			body = JSON.parse(body);
+		} catch {}
+	}
+	const json = Array.isArray(body) ? body[0] : body;
+	for (const rule of type.test.rules) {
+		assert.equal(rule.type, 'responseSuccessBody');
+		const actual = json !== null && typeof json === 'object' ? json[rule.properties.key] : undefined;
+		if (actual === rule.properties.value) return { status: 'Error', message: rule.properties.message };
+	}
+	return { status: 'OK', message: 'Connection successful!' };
 }
 
 const probeAnswer = response(422, { ok: false, error: 'report_unavailable' });
@@ -406,13 +431,21 @@ test('credential probe accepts only the documented historical result', async () 
 	const replies = [
 		[probeAnswer, 'OK'],
 		[response(422, '{ "ok": false, "error": "report_unavailable" }'), 'OK'],
-		[response(200, probeAnswer.body), 'Error'],
+		[response(200, okBody([])), 'Error', /unexpected response/],
 		[response(422, { ok: true, error: 'report_unavailable' }), 'Error'],
 		[response(422, { error: 'report_unavailable' }), 'Error'],
+		[response(422, { ok: false }), 'Error', /unexpected response/],
 		[response(422, { ok: false, error: 'report_calendar_changed' }), 'Error'],
+		[response(422, { ok: false, error: 'custom_comparison_not_supported' }), 'Error'],
+		[response(400, { ok: false, error: 'invalid_request' }), 'Error'],
+		[response(404, { ok: false, error: 'not_found' }), 'Error'],
 		[response(401, { ok: false, error: 'unauthorized' }), 'Error', /Create a new API key/],
-		[response(503, probeAnswer.body), 'Error', /few minutes/],
+		[response(403, { ok: false, error: 'not_available' }), 'Error', /Reports API section/],
+		[response(429, { ok: false, error: 'rate_limited' }), 'Error', /few minutes/],
+		[response(503, { ok: false, error: 'temporarily_unavailable' }), 'Error', /few minutes/],
+		[response(503, { ok: false, error: 'service_unavailable' }), 'Error', /few minutes/],
 		[response(200, '<html>Sign in</html>'), 'Error'],
+		[response(200, []), 'Error'],
 	];
 	for (const [reply, status, guidance] of replies) {
 		const ctx = makeContext({ credentials: { utcOffset: 'intentionally unused' }, responses: [reply] });
@@ -438,10 +471,13 @@ test('all paths refuse redirects and sanitize upstream and transport errors', as
 		for (const run of [checkCredential, runAction, runTrigger]) {
 			const ctx = makeContext({ params: nodeParams, mode: 'manual', responses: [reply] });
 			if (run === checkCredential) {
+				// n8n's body rules cannot read the status code, so an unknown error code is not mapped;
+				// the redirect is still refused and the result never repeats upstream text.
 				const result = await run(ctx);
-				assert.equal(result.status, 'Error');
+				if (reply instanceof Error) assert.equal(result.status, 'Error');
 				assertSafe(result);
-				assert.equal(ctx.calls[0].options.followRedirect, false);
+				assert.equal(ctx.calls[0].options.disableFollowRedirect, true);
+				assert.equal(ctx.calls[0].options.maxRedirects, 0);
 			} else {
 				await assert.rejects(run(ctx), assertSafe);
 				assert.equal(ctx.calls[0].options.disableFollowRedirect, true);
@@ -458,8 +494,15 @@ test('Node descriptions follow n8n conventions', () => {
 	assert.equal(trigger.name, 'hitstepsTrigger');
 	assert.equal(trigger.polling, true);
 	assert.deepEqual(trigger.inputs, []);
-	assert.deepEqual(action.credentials, [{ name: 'hitstepsReportApi', required: true, testedBy: 'testReportCredential' }]);
-	assert.deepEqual(trigger.credentials, [{ name: 'hitstepsReportApi', required: true, testedBy: 'testReportCredential' }]);
+	assert.deepEqual(action.credentials, [{ name: 'hitstepsReportApi', required: true }]);
+	assert.deepEqual(trigger.credentials, [{ name: 'hitstepsReportApi', required: true }]);
+	assert.equal(new Hitsteps().methods, undefined, 'no programmatic credential test (deprecated request helper)');
+	assert.equal(new HitstepsTrigger().methods, undefined);
+	const credentialTest = new HitstepsReportApi().test;
+	assert.deepEqual(credentialTest.request, { method: 'POST', url: 'https://www.hitsteps.com/api/reports-v2.php', body: { from: 86400, until: 172800 } });
+	assert.ok(!credentialTest.rules.some((rule) => rule.properties.value === 'report_unavailable'));
+	const range = action.properties.find((property) => property.name === 'range');
+	assert.equal(range.required, true);
 	const pkg = require('../package.json');
 	assert.equal(pkg.dependencies, undefined, 'no run-time dependencies');
 	assert.ok(pkg.keywords.includes('n8n-community-node-package'));

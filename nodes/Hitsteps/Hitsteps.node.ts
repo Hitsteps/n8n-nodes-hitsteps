@@ -23,14 +23,10 @@ import {
 	toApiError,
 } from './GenericFunctions';
 
-import { testReportCredential } from './testReportCredential';
-
 /** Longest Retry-After the node waits for inside one execution. */
 const MAX_WAIT_SECONDS = 120;
 
 export class Hitsteps implements INodeType {
-	methods = { credentialTest: { testReportCredential } };
-
 	description: INodeTypeDescription = {
 		displayName: 'Hitsteps',
 		name: 'hitsteps',
@@ -50,7 +46,6 @@ export class Hitsteps implements INodeType {
 			{
 				name: 'hitstepsReportApi',
 				required: true,
-				testedBy: 'testReportCredential',
 			},
 		],
 		properties: [
@@ -89,6 +84,7 @@ export class Hitsteps implements INodeType {
 				displayName: 'Date Range',
 				name: 'range',
 				type: 'options',
+				required: true,
 				displayOptions: { show: { resource: ['report'], operation: ['getData'] } },
 				options: [
 					{ name: 'Last Complete Day', value: 'lastDay' },

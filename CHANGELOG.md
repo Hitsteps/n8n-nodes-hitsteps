@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3
+
+- Credential check: the key test now runs as a declarative credential test on n8n's current HTTP helper,
+  still pinned to https://www.hitsteps.com/api/reports-v2.php with redirects refused.
+- Hitsteps node: Date Range is marked as a required field.
+
 ## 0.1.1
 
 - Icon: the Hitsteps logo now sits on a dark tile, so it reads well on light and dark backgrounds.

@@ -1,7 +1,7 @@
 import type { ICredentialDataDecryptedObject, IDataObject, IHttpRequestOptions } from 'n8n-workflow';
 
 export const REPORTS_ORIGIN = 'https://www.hitsteps.com';
-const REPORTS_ENDPOINT = `${REPORTS_ORIGIN}/api/reports-v2.php`;
+export const REPORTS_ENDPOINT = `${REPORTS_ORIGIN}/api/reports-v2.php`;
 const LEGACY_URL_ERROR =
 	'Set Base URL to https://www.hitsteps.com or leave it blank, then save and retest this credential. Contact Hitsteps support if your report key needs replacing.';
 export const TRANSPORT_ERROR = "Could not reach the Hitsteps Reports API. Try again or check your n8n instance's connectivity.";

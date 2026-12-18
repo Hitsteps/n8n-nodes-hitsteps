@@ -1,10 +1,48 @@
 import type {
 	Icon,
+	IAuthenticateRuleResponseSuccessBody,
+	ICredentialTestRequest,
 	ICredentialType,
 	INodeProperties,
 } from 'n8n-workflow';
 
-import { authenticateReportRequest, REPORTS_ORIGIN } from '../nodes/Hitsteps/ReportsEndpoint';
+import { authenticateReportRequest, REPORTS_ENDPOINT, REPORTS_ORIGIN } from '../nodes/Hitsteps/ReportsEndpoint';
+
+const UNEXPECTED = 'The Hitsteps Reports API returned an unexpected response. Try again or contact Hitsteps support.';
+const NEW_KEY = 'Hitsteps did not accept this key. Create a new API key in the saved report and update the credential.';
+const RETRY = 'Hitsteps could not check the key right now. Try again in a few minutes.';
+const NOT_SHOWN = 'Open the saved report in Hitsteps and check that its Reports API section is shown.';
+
+const failWhen = (key: string, value: unknown, message: string): IAuthenticateRuleResponseSuccessBody => ({
+	type: 'responseSuccessBody',
+	properties: { key, value, message },
+});
+
+/**
+ * The API checks the key before the dates, so a valid key answers this historical day with
+ * {"ok":false,"error":"report_unavailable"} and every other documented answer is a failure.
+ * n8n fails the test when a rule's body value matches; the authenticate hook pins the endpoint,
+ * keeps HTTP status answers readable and refuses redirects.
+ */
+const credentialTestRules: IAuthenticateRuleResponseSuccessBody[] = [
+	failWhen('ok', undefined, UNEXPECTED),
+	failWhen('ok', true, UNEXPECTED),
+	failWhen('error', undefined, UNEXPECTED),
+	failWhen('error', 'unauthorized', NEW_KEY),
+	failWhen('error', 'rate_limited', RETRY),
+	failWhen('error', 'temporarily_unavailable', RETRY),
+	failWhen('error', 'service_unavailable', RETRY),
+	failWhen('error', 'not_available', NOT_SHOWN),
+	...[
+		'not_found',
+		'method_not_allowed',
+		'request_too_large',
+		'unsupported_media_type',
+		'invalid_request',
+		'custom_comparison_not_supported',
+		'report_calendar_changed',
+	].map((code) => failWhen('error', code, UNEXPECTED)),
+];
 
 export class HitstepsReportApi implements ICredentialType {
 	name = 'hitstepsReportApi';
@@ -53,4 +91,13 @@ export class HitstepsReportApi implements ICredentialType {
 	];
 
 	authenticate = authenticateReportRequest;
+
+	test: ICredentialTestRequest = {
+		request: {
+			method: 'POST',
+			url: REPORTS_ENDPOINT,
+			body: { from: 86400, until: 172800 },
+		},
+		rules: credentialTestRules,
+	};
 }
